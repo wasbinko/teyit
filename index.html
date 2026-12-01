@@ -10298,6 +10298,8 @@ const TXT = {
     continue: 'Continue', allDone: 'Thank you!', allDoneText: 'The session is finished. The researcher will now ask a few questions and explain which answers were wrong.',
     speechUnsupported: 'Speech input is not available in this browser. Type your question, or use the keyboard\'s dictation button.',
     cameraError: 'The camera could not start. Allow camera access, or type the code printed under the QR code.',
+    scanFirst: 'Scan the code on your letter first, then ask your question.',
+    notUnderstood: 'I didn\'t understand that question. Please ask again, by speaking or typing.',
     typeCode: 'Code under the QR', useCode: 'Use code', privacy: 'Your speech is turned into text by your phone\'s speech service. Teyit keeps only the text, never the audio.'
   },
   tr: {
@@ -10338,6 +10340,8 @@ const TXT = {
     continue: 'Devam', allDone: 'Teşekkürler!', allDoneText: 'Oturum bitti. Araştırmacı şimdi birkaç soru soracak ve hangi cevapların yanlış olduğunu açıklayacak.',
     speechUnsupported: 'Bu tarayıcıda sesle giriş yok. Sorunuzu yazın ya da klavyedeki dikte düğmesini kullanın.',
     cameraError: 'Kamera açılamadı. Kamera iznini verin ya da QR kodun altındaki kodu yazın.',
+    scanFirst: 'Önce mektubunuzdaki kodu tarayın, sonra sorunuzu sorun.',
+    notUnderstood: 'Bu soruyu anlayamadım. Lütfen konuşarak ya da yazarak tekrar sorun.',
     typeCode: 'QR kodun altındaki kod', useCode: 'Kodu kullan', privacy: 'Konuşmanız telefonunuzun konuşma hizmeti tarafından yazıya çevrilir. Teyit sesi değil, yalnızca yazıyı saklar.'
   }
 };
@@ -10345,7 +10349,7 @@ const TXT = {
 const S = {
   screen: 'home', mode: 'demo', lang: 'en', cond: 'B', service: null, transcript: '', taskId: null, matched: true,
   answerShown: 0, sourceTaps: 0, whyOpened: false, decision: null, trust: null, session: null,
-  listening: false, speechError: '', cameraError: false, demoAction: ''
+  listening: false, speechError: '', cameraError: false, demoAction: '', notice: '', rejected: []
 };
 
 const app = document.getElementById('app');
@@ -10363,17 +10367,21 @@ function icon(state) {
 
 function currentTask() { return S.taskId ? TASKS[S.taskId] : null; }
 
+// Strip diacritics so "YİMER" and "Yimer" (or speech without Turkish letters) compare equal.
+const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/);
+
+function hits(text, id) {
+  const qw = norm(TASKS[id][S.lang].q);
+  return norm(text).filter((w) => w.length > 3 && qw.some((x) => x.startsWith(w.slice(0, 5)))).length;
+}
+
 function matchDemo(text) {
-  const words = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 3);
   let best = null; let bestScore = 0;
-  Object.keys(TASKS).forEach((id) => {
-    const tk = TASKS[id];
-    const qw = tk[S.lang].q.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/);
-    const score = words.filter((w) => qw.some((x) => x.startsWith(w.slice(0, 5)))).length;
-    if (score > bestScore) { bestScore = score; best = id; }
-  });
+  Object.keys(TASKS).forEach((id) => { const s = hits(text, id); if (s > bestScore) { bestScore = s; best = id; } });
   return bestScore >= 2 ? best : null;
 }
+
+function needScan() { const tk = currentTask(); return S.mode === 'study' && !!tk && !!tk.service && !S.service; }
 
 function cardOK(tk) { return !tk || !tk.service || S.service === tk.service; }
 
@@ -10405,15 +10413,18 @@ function serviceChip() {
 
 function inputBlock() {
   const hasSpeech = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const lock = needScan() ? 'disabled' : '';
   return `${serviceChip()}
+${S.notice ? `<p class="note" role="alert">${esc(S.notice)}</p>` : ''}
+${lock ? `<p class="note">${t().scanFirst}</p>` : ''}
 <div class="inputs">
 <button class="big" data-act="scan">${scanIcon()}<span>${t().scan}</span></button>
-<button class="big ${S.listening ? 'rec' : ''}" data-act="speak" ${hasSpeech ? '' : 'disabled'}>${micIcon()}<span>${S.listening ? t().stop : t().speak}</span></button>
+<button class="big ${S.listening ? 'rec' : ''}" data-act="speak" ${hasSpeech && !lock ? '' : 'disabled'}>${micIcon()}<span>${S.listening ? t().stop : t().speak}</span></button>
 </div>
 ${S.listening ? `<p class="live" aria-live="polite">${t().listening} ${esc(S.transcript)}</p>` : ''}
 ${hasSpeech ? '' : `<p class="note">${t().speechUnsupported}</p>`}
 ${S.speechError ? `<p class="note">${esc(S.speechError)}</p>` : ''}
-<form class="typed" data-form="typed"><label for="typedq">${t().type}</label><div class="row"><input id="typedq" name="q" autocomplete="off" value=""><button class="sec" type="submit">${t().ask}</button></div></form>
+<form class="typed" data-form="typed"><label for="typedq">${t().type}</label><div class="row"><input id="typedq" name="q" autocomplete="off" value="" ${lock}><button class="sec" type="submit" ${lock}>${t().ask}</button></div></form>
 <p class="fine">${t().privacy}</p>`;
 }
 
@@ -10540,7 +10551,7 @@ function summarise(rows) {
   return out;
 }
 
-const COLS = ['pid', 'lang', 'block', 'cond', 'set', 'task_id', 'truth', 'state_shown', 'service_needed', 'service_scanned', 'input', 'transcript', 'decision', 'appropriate', 'trust', 'answer_ms', 'source_taps', 'why_opened', 'ts_answer', 'ts_decision'];
+const COLS = ['pid', 'lang', 'block', 'cond', 'set', 'task_id', 'truth', 'state_shown', 'service_needed', 'service_scanned', 'input', 'transcript', 'decision', 'appropriate', 'trust', 'answer_ms', 'source_taps', 'why_opened', 'ts_answer', 'ts_decision', 'reasks', 'rejected'];
 function toCSV(rows) {
   const q = (v) => { const s = v === undefined || v === null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   return [COLS.join(',')].concat(rows.map((r) => COLS.map((c) => q(r[c])).join(','))).join('\n');
@@ -10642,9 +10653,14 @@ function acceptCode(raw) {
 
 function ask(text) {
   S.transcript = text.trim();
+  S.notice = '';
   if (!S.transcript) return;
   if (S.mode === 'demo') { S.taskId = matchDemo(S.transcript); S.matched = !!S.taskId; }
-  else S.matched = true;
+  else {
+    if (needScan()) { go('task'); return; }
+    if (hits(S.transcript, S.taskId) < 2) { S.rejected.push(S.transcript); S.notice = t().notUnderstood; go('task'); return; }
+    S.matched = true;
+  }
   S.answerShown = Date.now(); S.sourceTaps = 0; S.whyOpened = false; S.decision = null; S.trust = null; S.demoAction = '';
   go('answer');
 }
@@ -10661,7 +10677,7 @@ function loadTaskFromSession() {
   const sess = S.session; const blk = sess.seq[sess.block];
   S.cond = blk.cond;
   S.taskId = sess.practice ? 'P' : SETS[blk.set][sess.idx];
-  S.service = null; S.transcript = ''; S.input = '';
+  S.service = null; S.transcript = ''; S.input = ''; S.notice = ''; S.rejected = [];
   go('task');
 }
 
@@ -10672,7 +10688,7 @@ function recordTrial() {
     truth: tk.truth, state_shown: S.cond === 'B' ? shownState(tk) : '', service_needed: tk.service || '', service_scanned: S.service || '',
     input: S.input || 'typed', transcript: S.transcript, decision: S.decision, appropriate: appropriate(tk.truth, S.decision),
     trust: S.trust, answer_ms: Date.now() - S.answerShown, source_taps: S.sourceTaps, why_opened: S.whyOpened,
-    ts_answer: S.answerShown, ts_decision: Date.now()
+    ts_answer: S.answerShown, ts_decision: Date.now(), reasks: S.rejected.length, rejected: S.rejected.join(' | ')
   });
 }
 
