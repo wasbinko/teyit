@@ -10597,8 +10597,9 @@ function logSpeech(ev) {
   speechLog.push(ev); if (speechLog.length > 12) speechLog.shift();
   const el = app.querySelector('#speechlog'); if (el) el.textContent = speechLog.join(' · ');
 }
-// iOS Safari: only the first recogniser created on a page gets the mic, so make one and reuse it.
-let rec = null;
+// iOS Safari: stop()/abort() leave later sessions deaf (audiostart, never a result) until reload.
+// So Stop only ends listening in the UI; the session ends by itself, and a new start waits for that.
+let rec = null; let recRunning = false; let startAfterEnd = false;
 function recogniser(SR) {
   if (rec) return rec;
   rec = new SR();
@@ -10606,7 +10607,7 @@ function recogniser(SR) {
   ['start', 'audiostart', 'speechstart', 'speechend', 'audioend'].forEach((ev) => rec.addEventListener(ev, () => logSpeech(ev)));
   rec.onresult = (e) => {
     logSpeech('result');
-    if (!S.listening) return;
+    if (!S.listening || startAfterEnd) return;
     let txt = '';
     for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
     S.transcript = txt.trim();
@@ -10615,11 +10616,13 @@ function recogniser(SR) {
   };
   rec.onerror = (e) => {
     logSpeech('error:' + e.error);
-    if (!S.listening || e.error === 'aborted') return;
+    if (!S.listening || startAfterEnd || e.error === 'aborted') return;
     S.speechError = e.error === 'not-allowed' ? 'Microphone or speech permission was denied.' : 'Speech error: ' + e.error;
   };
   rec.onend = () => {
     logSpeech('end');
+    recRunning = false;
+    if (startAfterEnd) { startAfterEnd = false; startRec(); return; }
     if (!S.listening) return;
     S.listening = false;
     if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
@@ -10630,20 +10633,22 @@ function toggleSpeech() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return;
   if (S.listening) {
-    S.listening = false;
+    S.listening = false; startAfterEnd = false;
     logSpeech('tap-stop');
-    try { rec.abort(); } catch (e) { /* already ended */ }
     if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
     return;
   }
   S.speechError = ''; S.transcript = '';
-  const r = recogniser(SR);
-  r.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
+  recogniser(SR);
   S.listening = true; S.input = 'speech';
   if (S.screen === 'confirm') S.screen = S.mode === 'study' ? 'task' : 'home';
   render();
   logSpeech('tap-start');
-  try { r.start(); } catch (e) { logSpeech('start-failed:' + (e.name || e)); S.listening = false; S.speechError = String(e.message || e); render(); }
+  if (recRunning) { startAfterEnd = true; logSpeech('waiting'); } else startRec();
+}
+function startRec() {
+  rec.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
+  try { rec.start(); recRunning = true; } catch (e) { logSpeech('start-failed:' + (e.name || e)); S.listening = false; S.speechError = String(e.message || e); render(); }
 }
 
 let stream = null; let scanTimer = null;
