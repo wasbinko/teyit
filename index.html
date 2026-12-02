@@ -10592,7 +10592,14 @@ let rec = null;
 function toggleSpeech() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return;
-  if (S.listening && rec) { rec.stop(); return; }
+  if (S.listening && rec) {
+    // iOS Safari: stop() can leave the mic held so later sessions hear nothing; abort and reset ourselves.
+    const r = rec; rec = null; S.listening = false;
+    r.onresult = r.onerror = r.onend = null;
+    try { r.abort(); } catch (e) { /* already ended */ }
+    if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
+    return;
+  }
   S.speechError = ''; S.transcript = '';
   rec = new SR();
   rec.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
