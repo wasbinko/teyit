@@ -10424,6 +10424,7 @@ ${lock ? `<p class="note">${t().scanFirst}</p>` : ''}
 ${S.listening ? `<p class="live" aria-live="polite">${t().listening} ${esc(S.transcript)}</p>` : ''}
 ${hasSpeech ? '' : `<p class="note">${t().speechUnsupported}</p>`}
 ${S.speechError ? `<p class="note">${esc(S.speechError)}</p>` : ''}
+${SPEECH_DEBUG ? `<p class="fine" id="speechlog">${esc(speechLog.join(' · '))}</p>` : ''}
 <form class="typed" data-form="typed"><label for="typedq">${t().type}</label><div class="row"><input id="typedq" name="q" autocomplete="off" value="" ${lock}><button class="sec" type="submit" ${lock}>${t().ask}</button></div></form>
 <p class="fine">${t().privacy}</p>`;
 }
@@ -10588,38 +10589,61 @@ function render() {
 
 function go(screen) { if (S.screen === 'scan' && screen !== 'scan') stopCamera(); S.screen = screen; render(); window.scrollTo(0, 0); }
 
+// Open the page with ?debug to see the recogniser's events under the mic button.
+const SPEECH_DEBUG = /debug/.test(location.search);
+const speechLog = [];
+function logSpeech(ev) {
+  if (!SPEECH_DEBUG) return;
+  speechLog.push(ev); if (speechLog.length > 12) speechLog.shift();
+  const el = app.querySelector('#speechlog'); if (el) el.textContent = speechLog.join(' · ');
+}
+// iOS Safari: only the first recogniser created on a page gets the mic, so make one and reuse it.
 let rec = null;
-function toggleSpeech() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-  if (S.listening && rec) {
-    // iOS Safari: stop() can leave the mic held so later sessions hear nothing; abort and reset ourselves.
-    const r = rec; rec = null; S.listening = false;
-    r.onresult = r.onerror = r.onend = null;
-    try { r.abort(); } catch (e) { /* already ended */ }
-    if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
-    return;
-  }
-  S.speechError = ''; S.transcript = '';
+function recogniser(SR) {
+  if (rec) return rec;
   rec = new SR();
-  rec.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
   rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  ['start', 'audiostart', 'speechstart', 'speechend', 'audioend'].forEach((ev) => rec.addEventListener(ev, () => logSpeech(ev)));
   rec.onresult = (e) => {
+    logSpeech('result');
+    if (!S.listening) return;
     let txt = '';
     for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
     S.transcript = txt.trim();
     const live = app.querySelector('.live');
     if (live) live.textContent = t().listening + ' ' + S.transcript;
   };
-  rec.onerror = (e) => { S.speechError = e.error === 'not-allowed' ? 'Microphone or speech permission was denied.' : 'Speech error: ' + e.error; };
+  rec.onerror = (e) => {
+    logSpeech('error:' + e.error);
+    if (!S.listening || e.error === 'aborted') return;
+    S.speechError = e.error === 'not-allowed' ? 'Microphone or speech permission was denied.' : 'Speech error: ' + e.error;
+  };
   rec.onend = () => {
-    S.listening = false; rec = null;
+    logSpeech('end');
+    if (!S.listening) return;
+    S.listening = false;
     if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
   };
+  return rec;
+}
+function toggleSpeech() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return;
+  if (S.listening) {
+    S.listening = false;
+    logSpeech('tap-stop');
+    try { rec.abort(); } catch (e) { /* already ended */ }
+    if (S.transcript) { S.input = 'speech'; go('confirm'); } else render();
+    return;
+  }
+  S.speechError = ''; S.transcript = '';
+  const r = recogniser(SR);
+  r.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
   S.listening = true; S.input = 'speech';
   if (S.screen === 'confirm') S.screen = S.mode === 'study' ? 'task' : 'home';
   render();
-  try { rec.start(); } catch (e) { S.listening = false; S.speechError = String(e.message || e); render(); }
+  logSpeech('tap-start');
+  try { r.start(); } catch (e) { logSpeech('start-failed:' + (e.name || e)); S.listening = false; S.speechError = String(e.message || e); render(); }
 }
 
 let stream = null; let scanTimer = null;
