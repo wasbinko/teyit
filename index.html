@@ -10419,11 +10419,12 @@ ${S.notice ? `<p class="note" role="alert">${esc(S.notice)}</p>` : ''}
 ${lock ? `<p class="note">${t().scanFirst}</p>` : ''}
 <div class="inputs">
 <button class="big" data-act="scan">${scanIcon()}<span>${t().scan}</span></button>
-<button class="big ${S.listening ? 'rec' : ''}" data-act="speak" ${hasSpeech && !lock && !S.listening ? '' : 'disabled'}>${micIcon()}<span>${S.listening ? t().listening : t().speak}</span></button>
+<button class="big ${S.listening ? 'rec' : ''}" data-act="speak" ${hasSpeech && !lock ? '' : 'disabled'}>${micIcon()}<span>${S.listening ? t().stop : t().speak}</span></button>
 </div>
 ${S.listening ? `<p class="live" aria-live="polite">${t().listening} ${esc(S.transcript)}</p>` : ''}
 ${hasSpeech ? '' : `<p class="note">${t().speechUnsupported}</p>`}
-${S.speechError ? `<p class="note">${esc(S.speechError)}</p>` : ''}<form class="typed" data-form="typed"><label for="typedq">${t().type}</label><div class="row"><input id="typedq" name="q" autocomplete="off" value="" ${lock}><button class="sec" type="submit" ${lock}>${t().ask}</button></div></form>
+${S.speechError ? `<p class="note">${esc(S.speechError)}</p>` : ''}
+<form class="typed" data-form="typed"><label for="typedq">${t().type}</label><div class="row"><input id="typedq" name="q" autocomplete="off" value="" ${lock}><button class="sec" type="submit" ${lock}>${t().ask}</button></div></form>
 <p class="fine">${t().privacy}</p>`;
 }
 
@@ -10590,8 +10591,8 @@ function go(screen) { if (S.screen === 'scan' && screen !== 'scan') stopCamera()
 let rec = null;
 function toggleSpeech() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  // No manual stop: on iOS Safari stop()/abort() leave the mic deaf until reload, so the session ends itself after a pause.
-  if (!SR || S.listening) return;
+  if (!SR) return;
+  if (S.listening && rec) { rec.stop(); return; }
   S.speechError = ''; S.transcript = '';
   rec = new SR();
   rec.lang = S.lang === 'tr' ? 'tr-TR' : 'en-US';
